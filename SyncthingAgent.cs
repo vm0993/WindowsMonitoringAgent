@@ -31,11 +31,19 @@ public sealed class SyncthingAgent : BackgroundService
             try { connections=(await GetAsync(http,"/rest/system/connections",stop)).GetProperty("connections"); }
             catch(OperationCanceledException) when(stop.IsCancellationRequested) { break; }
             catch(Exception ex) { connectionError=ex.Message; _log.LogWarning(ex,"Syncthing API not reachable"); }
+            // One call for every folder: last file synced per folder. Optional, older Syncthing may refuse it.
+            JsonElement? folderStats=null;
+            if(connections is not null)
+            {
+                try { folderStats=await GetAsync(http,"/rest/stats/folder",stop); }
+                catch(OperationCanceledException) when(stop.IsCancellationRequested) { break; }
+                catch(Exception ex) { _log.LogDebug(ex,"Syncthing folder stats unavailable"); }
+            }
             foreach(var route in st.Routes)
             {
                 if(stop.IsCancellationRequested) break;
                 SyncthingResult result;
-                try { result=await ProbeAsync(http,route,connections,connectionError,now,stop); }
+                try { result=await ProbeAsync(http,route,connections,folderStats,connectionError,now,stop); }
                 catch(OperationCanceledException) when(stop.IsCancellationRequested) { break; }
                 catch(Exception ex)
                 {
@@ -51,7 +59,7 @@ public sealed class SyncthingAgent : BackgroundService
     private SyncthingResult Empty(SyncthingRoute route, DateTimeOffset now, string error) =>
         new(Guid.NewGuid().ToString("N"),route.Code,route.FolderId,NullIfEmpty(route.FolderLabel),Environment.MachineName,route.RemoteDeviceId,NullIfEmpty(route.RemoteName),
             null,null,null,null,null,null,null,null,null,null,null,Trim(error),now,null,NullIfEmpty(route.ExpectedFolderType));
-    private async Task<SyncthingResult> ProbeAsync(HttpClient http, SyncthingRoute route, JsonElement? connections, string? connectionError, DateTimeOffset now, CancellationToken stop)
+    private async Task<SyncthingResult> ProbeAsync(HttpClient http, SyncthingRoute route, JsonElement? connections, JsonElement? folderStats, string? connectionError, DateTimeOffset now, CancellationToken stop)
     {
         if(connections is null) return Empty(route,now,"Syncthing API: "+connectionError);
         bool connected=false; string? type=null, address=null;
@@ -90,7 +98,17 @@ public sealed class SyncthingAgent : BackgroundService
         return new SyncthingResult(Guid.NewGuid().ToString("N"),route.Code,route.FolderId,NullIfEmpty(route.FolderLabel),Environment.MachineName,
             route.RemoteDeviceId,NullIfEmpty(route.RemoteName),connected,type,address,overTailscale,Str(status,"state"),errors,
             needItems,Long(status,"needBytes"),Double(completion,"completion"),Long(completion,"needItems"),Long(completion,"needBytes"),
-            Trim(error),now,folderType,expected,localChanged);
+            Trim(error),now,folderType,expected,localChanged,
+            Long(status,"localFiles"),Long(status,"localBytes"),Long(status,"globalFiles"),Long(status,"globalBytes"),
+            LastFileAt(folderStats,route.FolderId));
+    }
+    // Syncthing reports a zero time (year 1 or 1970) when no file has been synced yet.
+    private static DateTimeOffset? LastFileAt(JsonElement? stats, string folderId)
+    {
+        if(stats is not { ValueKind: JsonValueKind.Object } s || !s.TryGetProperty(folderId,out var f)) return null;
+        if(!f.TryGetProperty("lastFile",out var last) || Str(last,"at") is not { } at) return null;
+        return DateTimeOffset.TryParse(at,System.Globalization.CultureInfo.InvariantCulture,System.Globalization.DateTimeStyles.AssumeUniversal,out var t) && t.Year>1970
+            ? t.ToUniversalTime() : null;
     }
     private static async Task<JsonElement> GetAsync(HttpClient http, string path, CancellationToken stop)
     {

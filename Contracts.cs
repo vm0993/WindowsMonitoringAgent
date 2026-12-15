@@ -71,7 +71,14 @@ public record SyncthingResult(
     [property: JsonPropertyName("folder_type")] string? FolderType = null,
     [property: JsonPropertyName("expected_folder_type")] string? ExpectedFolderType = null,
     // Receive-only folder: items changed locally (no longer identical to the sender).
-    [property: JsonPropertyName("local_changed_items")] long? LocalChangedItems = null);
+    [property: JsonPropertyName("local_changed_items")] long? LocalChangedItems = null,
+    // Data volume per folder (Syncthing db/status): files present on this host and in the cluster's global version.
+    [property: JsonPropertyName("local_files")] long? LocalFiles = null,
+    [property: JsonPropertyName("local_bytes")] long? LocalBytes = null,
+    [property: JsonPropertyName("global_files")] long? GlobalFiles = null,
+    [property: JsonPropertyName("global_bytes")] long? GlobalBytes = null,
+    // Last file Syncthing synced on this host (stats/folder lastFile.at): on the receiver, the last file received.
+    [property: JsonPropertyName("last_file_at_utc")] DateTimeOffset? LastFileAtUtc = null);
 public record TailscaleResult(
     [property: JsonPropertyName("id")] string Id,
     [property: JsonPropertyName("code")] string Code,
